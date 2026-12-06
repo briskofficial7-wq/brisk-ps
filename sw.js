@@ -1,10 +1,14 @@
-const BRISK_CACHE = "brisk-pwa-v11";
+const BRISK_CACHE = "brisk-pwa-v13";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./portal-styles.css",
   "./styles.css",
   "./brisk-logo.png",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./icon-maskable-512.png",
+  "./apple-touch-icon.png",
   "./manifest.json"
 ];
 

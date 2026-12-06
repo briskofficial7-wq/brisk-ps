@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#4C2481" />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" href="./brisk-logo.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./portal-styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
@@ -924,6 +925,19 @@
             <div class="form-group"><label>محاور ومخرجات الدورة (كل سطر = نقطة تظهر في الإعلان ورابط التسجيل)</label><textarea id="cOutcomes" class="form-control" rows="2" placeholder="تطبيق عملي مباشر على مشاريع حقيقية&#10;شهادة معتمدة موثّقة برمز QR&#10;متابعة وتوجيه مع المدرب"></textarea></div>
           </div>
           <div class="form-group"><label>تعليمات الدفع (للدورات المدفوعة)</label><textarea id="cPayInst" class="form-control" rows="2" placeholder="أرقام المحافظ أو طرق التحويل المعتمدة..."></textarea></div>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--surface-alt);border:1.5px dashed rgba(76,36,129,0.32);border-radius:14px;padding:12px 14px;margin-bottom:14px;">
+            <div id="cImgPreviewBox" style="width:92px;height:70px;border-radius:10px;background:#fff;border:2px solid var(--gold);overflow:hidden;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+              <img id="cImgPreviewEl" src="./brisk-logo.png" alt="صورة الدورة" style="width:100%;height:100%;object-fit:contain;padding:4px;" />
+            </div>
+            <div style="flex:1;min-width:210px;">
+              <label for="cCoverFile" style="font-size:13.5px;font-weight:800;color:var(--purple);display:block;margin-bottom:4px;">🖼️ صورة غلاف الدورة (اختيار من معرض الصور / الاستديو — اختياري)</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="cCoverFile" type="file" accept="image/*" class="form-control" style="flex:1;min-width:190px;padding:7px 10px;" onchange="handleCourseCoverPick(this.files[0])" />
+                <button type="button" id="cResetImgBtn" class="btn btn-outline btn-sm" onclick="resetCourseCoverToDefault()">استعادة شعار BRISK</button>
+              </div>
+              <small style="color:var(--text-muted);font-size:11.8px;display:block;margin-top:4px;">الصيغ المدعومة: JPG, PNG, WEBP — الحد الأقصى 10 ميجابايت. تظهر الصورة كغلاف للدورة في الموقع وبوابة الطالب.</small>
+            </div>
+          </div>
           <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:14px;">
             <strong style="color:var(--purple);display:block;margin-bottom:8px;font-size:13.5px;">🏆 إعدادات الربط الذكي للشهادة والاختبار النهائي</strong>
             <div class="form-row" style="align-items:center;">
@@ -3489,7 +3503,12 @@
           <tbody>
             ${courses.map(c => `
               <tr>
-                <td><strong>${BRISK.escapeHtml(c.title)}</strong><div class="course-desc">${c.hours || 0} ساعة | ${c.max_seats || "—"} مقعد</div></td>
+                <td>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <img src="${BRISK.escapeHtml(c.image_url || './brisk-logo.png')}" alt="" style="width:52px;height:40px;border-radius:8px;border:1px solid var(--border);background:#fff;object-fit:${(!c.image_url || c.image_url.includes('brisk-logo')) ? 'contain' : 'cover'};padding:${(!c.image_url || c.image_url.includes('brisk-logo')) ? '3px' : '0'};flex-shrink:0;cursor:pointer;" onclick="BRISK.openImageLightbox('${BRISK.escapeHtml(c.image_url || './brisk-logo.png')}','${BRISK.escapeHtml(c.title)}')" />
+                    <div><strong>${BRISK.escapeHtml(c.title)}</strong><div class="course-desc">${c.hours || 0} ساعة | ${c.max_seats || "—"} مقعد</div></div>
+                  </div>
+                </td>
                 <td>
                   ${c.is_paid ? `<span class="badge badge-gold">مدفوعة (${formatCurrency(c.price, c.currency || "USD")})</span>` : `<span class="badge badge-green">مجانية</span>`}
                   ${c.auto_issue_cert !== false ? `<span class="badge badge-purple" title="إصدار شهادة تلقائي عند النجاح">🏆 تلقائي ${c.passing_score || 60}%</span>` : ""}
@@ -3537,6 +3556,45 @@
       ` : `<div class="empty-state">لا توجد تقييمات دورات مرسلة من الطلاب بعد.</div>`;
     }
 
+    let courseCoverSelectedFile = null;
+    let courseCoverResetToDefault = false;
+
+    function setCourseCoverPreview(src) {
+      const img = document.getElementById("cImgPreviewEl");
+      if (!img) return;
+      const finalSrc = src || "./brisk-logo.png";
+      const isLogo = finalSrc.includes("brisk-logo");
+      img.src = finalSrc;
+      img.style.objectFit = isLogo ? "contain" : "cover";
+      img.style.padding = isLogo ? "4px" : "0";
+    }
+
+    function handleCourseCoverPick(file) {
+      if (!file) {
+        courseCoverSelectedFile = null;
+        return;
+      }
+      const chk = BRISK.validateFile(file, BRISK.CMS_IMAGE_EXTS, 10);
+      if (!chk.ok) {
+        BRISK.toast(chk.error, "error");
+        document.getElementById("cCoverFile").value = "";
+        courseCoverSelectedFile = null;
+        return;
+      }
+      courseCoverSelectedFile = file;
+      courseCoverResetToDefault = false;
+      setCourseCoverPreview(URL.createObjectURL(file));
+    }
+
+    function resetCourseCoverToDefault() {
+      courseCoverSelectedFile = null;
+      courseCoverResetToDefault = true;
+      const inp = document.getElementById("cCoverFile");
+      if (inp) inp.value = "";
+      setCourseCoverPreview("./brisk-logo.png");
+      BRISK.toast("تمت استعادة شعار BRISK الافتراضي — اضغط حفظ لاعتماده.", "info");
+    }
+
     function toggleCoursePaidFields() {
       const show = document.getElementById("cIsPaid")?.value === "true";
       ["cCurrencyWrap", "cPriceWrap", "cOrigPriceWrap"].forEach(id => {
@@ -3568,6 +3626,10 @@
       if (document.getElementById("cAutoCert")) document.getElementById("cAutoCert").checked = c.auto_issue_cert !== false;
       if (document.getElementById("cPassScore")) document.getElementById("cPassScore").value = c.passing_score || 60;
       if (document.getElementById("cReqMat")) document.getElementById("cReqMat").checked = c.require_materials_for_exam === true;
+      courseCoverSelectedFile = null;
+      courseCoverResetToDefault = false;
+      if (document.getElementById("cCoverFile")) document.getElementById("cCoverFile").value = "";
+      setCourseCoverPreview(c.image_url || "./brisk-logo.png");
       document.getElementById("courseFormHeading").textContent = "تعديل الدورة: " + (c.title || "");
       document.getElementById("saveCourseBtn").textContent = "💾 حفظ تعديل الدورة";
       document.getElementById("cancelCourseEditBtn").style.display = "inline-flex";
@@ -3580,6 +3642,10 @@
       toggleCoursePaidFields();
       if (document.getElementById("cAutoCert")) document.getElementById("cAutoCert").checked = true;
       if (document.getElementById("cPassScore")) document.getElementById("cPassScore").value = 60;
+      courseCoverSelectedFile = null;
+      courseCoverResetToDefault = false;
+      if (document.getElementById("cCoverFile")) document.getElementById("cCoverFile").value = "";
+      setCourseCoverPreview("./brisk-logo.png");
       document.getElementById("courseFormHeading").textContent = "إنشاء دورة تدريبية جديدة وتعيين مدربها";
       document.getElementById("saveCourseBtn").textContent = "➕ إنشاء الدورة";
       document.getElementById("cancelCourseEditBtn").style.display = "none";
@@ -3611,24 +3677,45 @@
         payment_instructions: document.getElementById("cPayInst").value.trim() || null
       };
 
-      if (editId) {
-        const { error } = await window.sb.from("courses").update(payload).eq("id", editId);
-        if (error) return BRISK.toast(error.message, "error");
-        await window.sb.from("course_trainers").delete().eq("course_id", editId);
-        if (trainerId) await window.sb.from("course_trainers").insert({ course_id: editId, trainer_id: trainerId, assigned_by: ctx.user.id });
-        await BRISK.logAudit("course_updated", "courses", editId, { title: payload.title });
-        BRISK.toast("تم تحديث الدورة بنجاح!", "success");
-      } else {
-        payload.image_url = "./brisk-logo.png";
-        payload.created_by = ctx.user.id;
-        const { data, error } = await window.sb.from("courses").insert(payload).select().single();
-        if (error) return BRISK.toast(error.message, "error");
-        if (trainerId && data?.id) await window.sb.from("course_trainers").upsert({ course_id: data.id, trainer_id: trainerId, assigned_by: ctx.user.id });
-        await BRISK.logAudit("course_created", "courses", data?.id || "", { title: payload.title });
-        BRISK.toast("تم إنشاء الدورة بنجاح!", "success");
+      const btn = document.getElementById("saveCourseBtn");
+      const prevBtnTxt = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = courseCoverSelectedFile ? "جاري رفع صورة الدورة وحفظها..." : "جاري الحفظ..."; }
+
+      try {
+        if (courseCoverSelectedFile) {
+          const chk = BRISK.validateFile(courseCoverSelectedFile, BRISK.CMS_IMAGE_EXTS, 10);
+          if (!chk.ok) throw new Error(chk.error);
+          const coverPath = `course-covers/${Date.now()}_${Math.random().toString(36).slice(2,7)}.${chk.ext}`;
+          await BRISK.uploadFile(BRISK.CMS_STORAGE_BUCKET, coverPath, courseCoverSelectedFile);
+          payload.image_url = BRISK.getPublicUrl(BRISK.CMS_STORAGE_BUCKET, coverPath);
+        } else if (courseCoverResetToDefault) {
+          payload.image_url = "./brisk-logo.png";
+        } else if (!editId) {
+          payload.image_url = "./brisk-logo.png";
+        }
+
+        if (editId) {
+          const { error } = await window.sb.from("courses").update(payload).eq("id", editId);
+          if (error) throw error;
+          await window.sb.from("course_trainers").delete().eq("course_id", editId);
+          if (trainerId) await window.sb.from("course_trainers").insert({ course_id: editId, trainer_id: trainerId, assigned_by: ctx.user.id });
+          await BRISK.logAudit("course_updated", "courses", editId, { title: payload.title });
+          BRISK.toast("تم تحديث الدورة وصورتها بنجاح!", "success");
+        } else {
+          payload.created_by = ctx.user.id;
+          const { data, error } = await window.sb.from("courses").insert(payload).select().single();
+          if (error) throw error;
+          if (trainerId && data?.id) await window.sb.from("course_trainers").upsert({ course_id: data.id, trainer_id: trainerId, assigned_by: ctx.user.id });
+          await BRISK.logAudit("course_created", "courses", data?.id || "", { title: payload.title });
+          BRISK.toast("تم إنشاء الدورة بنجاح!", "success");
+        }
+        cancelCourseEdit();
+        await loadAdminAll();
+      } catch (err) {
+        BRISK.toast("تعذر حفظ الدورة: " + (err.message || err), "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = prevBtnTxt || "➕ إنشاء الدورة"; }
       }
-      cancelCourseEdit();
-      await loadAdminAll();
     });
 
     async function assignTrainer(courseId) {
