@@ -120,8 +120,23 @@
             <div class="form-group"><label>الدرجة الكلية</label><input id="exMarks" type="number" class="form-control" value="100" required /></div>
             <div class="form-group"><label>آخر موعد</label><input id="exDue" type="datetime-local" class="form-control" /></div>
           </div>
+          <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:10px 0 14px;">
+            <strong style="color:var(--purple);display:block;margin-bottom:8px;font-size:13.5px;">🔀 إعدادات بنك الأسئلة العشوائي (مكافحة الغش وتنويع النماذج)</strong>
+            <div class="form-row" style="align-items:center;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:700;">
+                <input type="checkbox" id="exShuffleQ" checked /> خلط ترتيب الأسئلة عشوائياً لكل طالب
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:700;">
+                <input type="checkbox" id="exShuffleOpts" checked /> خلط ترتيب الخيارات داخل كل سؤال
+              </label>
+              <div class="form-group" style="margin-bottom:0;">
+                <label>عدد الأسئلة المسحوبة لكل طالب (0 = كل الأسئلة)</label>
+                <input id="exDrawCount" type="number" min="0" class="form-control" dir="ltr" value="0" placeholder="مثال: 10 من أصل 20" />
+              </div>
+            </div>
+          </div>
           <div style="margin:12px 0;display:flex;justify-content:space-between;align-items:center;">
-            <strong>أسئلة الاختيار من متعدد</strong>
+            <strong>بنك أسئلة الاختيار من متعدد</strong>
             <button type="button" class="btn btn-outline btn-sm" onclick="addQuestionBlock()">➕ إضافة سؤال</button>
           </div>
           <div id="examQuestionsBuilder"></div>
@@ -409,34 +424,54 @@
         </div>
       `).join("") : `<div class="empty-state">لا توجد محاضرات مضافة بعد.</div>`;
 
-      // 2. Exams list (with Edit + Delete)
+      // 2. Exams list (with Edit + Delete + Question Bank summary)
       const exMap = Object.fromEntries(currentExams.map(e => [e.id, e]));
-      document.getElementById("trainerExamsList").innerHTML = currentExams.length ? currentExams.map(ex => `
+      document.getElementById("trainerExamsList").innerHTML = currentExams.length ? currentExams.map(ex => {
+        const parsed = parseExamBank(ex.questions);
+        const bankTotal = parsed.items.length;
+        const drawTxt = (parsed.cfg.draw_count > 0 && parsed.cfg.draw_count < bankTotal)
+          ? `بنك: ${bankTotal} سؤال (يُسحب ${parsed.cfg.draw_count} عشوائياً)`
+          : `عدد الأسئلة: ${bankTotal}`;
+        const randBadge = (parsed.cfg.shuffle_questions || parsed.cfg.shuffle_options)
+          ? `<span class="badge badge-purple" style="margin-right:6px;">🔀 عشوائي</span>` : "";
+        return `
         <div class="list-item">
           <div>
-            <strong>${BRISK.escapeHtml(ex.title)}</strong>
-            <div class="course-desc">عدد الأسئلة: ${(ex.questions || []).length} | المدة: ${ex.duration_minutes} دقيقة | الدرجة: ${ex.total_marks} | آخر موعد: ${BRISK.formatDateTime(ex.due_date)}</div>
+            <strong>${BRISK.escapeHtml(ex.title)}</strong>${randBadge}
+            <div class="course-desc">${drawTxt} | المدة: ${ex.duration_minutes} دقيقة | الدرجة: ${ex.total_marks} | آخر موعد: ${BRISK.formatDateTime(ex.due_date)}</div>
           </div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-outline btn-sm" onclick="editExam('${ex.id}')">تعديل</button>
             <button class="btn btn-danger btn-sm" onclick="deleteExam('${ex.id}')">حذف</button>
           </div>
         </div>
-      `).join("") : `<div class="empty-state">لا توجد اختبارات بعد.</div>`;
+      `;
+      }).join("") : `<div class="empty-state">لا توجد اختبارات بعد.</div>`;
 
-      // 2b. Exam Attempts table
+      // 2b. Exam Attempts table (with Anti-Cheating Violation Report)
       document.getElementById("trainerExamAttemptsList").innerHTML = examAttempts.length ? `
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>الطالب</th><th>الاختبار</th><th>النتيجة</th><th>تاريخ التقديم</th></tr></thead>
+          <thead><tr><th>الطالب</th><th>الاختبار</th><th>النتيجة</th><th>حالة النزاهة ومكافحة الغش</th><th>تاريخ التقديم</th></tr></thead>
           <tbody>
             ${examAttempts.map(at => {
               const stu = studentProfiles[at.student_id] || {};
               const ex = exMap[at.exam_id] || {};
+              const ac = (at.answers && typeof at.answers === "object" && at.answers._anti_cheat) ? at.answers._anti_cheat : { count: 0, logs: [], auto_submitted: false };
+              const vCount = Number(ac.count || 0);
+              const vLogs = Array.isArray(ac.logs) ? ac.logs : [];
+              const integrityHtml = vCount > 0
+                ? `<div>
+                     <span class="badge badge-red">🚨 رصد غش (${vCount} ${vCount === 1 ? "مخالفة" : "مخالفات"})</span>
+                     ${ac.auto_submitted ? `<span class="badge badge-gold" style="margin-right:4px;">⛔ تسليم إجباري</span>` : ""}
+                     ${vLogs.length ? `<div class="course-desc" style="font-size:11.5px;margin-top:4px;color:var(--danger);">${vLogs.slice(0, 3).map((lg, i) => `${i + 1}) ${BRISK.escapeHtml(lg.reason || "خروج من الصفحة")} (${BRISK.formatDateTime(lg.time)})`).join("<br/>")}</div>` : ""}
+                   </div>`
+                : `<span class="badge badge-green">✅ سليم (0 مخالفات)</span>`;
               return `
                 <tr>
                   <td><strong>${BRISK.escapeHtml(stu.full_name || stu.email || "طالب")}</strong></td>
                   <td>${BRISK.escapeHtml(ex.title || "اختبار")}</td>
-                  <td><span class="badge badge-green">${at.score} / ${at.max_score}</span></td>
+                  <td><span class="badge ${vCount > 0 ? 'badge-gold' : 'badge-green'}">${at.score} / ${at.max_score}</span></td>
+                  <td>${integrityHtml}</td>
                   <td>${BRISK.formatDateTime(at.submitted_at)}</td>
                 </tr>
               `;
@@ -721,17 +756,34 @@
       `);
     }
 
+    function parseExamBank(rawQuestions) {
+      const arr = Array.isArray(rawQuestions) ? rawQuestions : [];
+      const cfgEntry = arr.find(x => x && x.__bank_config === true);
+      const items = arr.filter(x => x && !x.__bank_config);
+      return {
+        cfg: {
+          shuffle_questions: cfgEntry ? cfgEntry.shuffle_questions !== false : true,
+          shuffle_options: cfgEntry ? cfgEntry.shuffle_options !== false : true,
+          draw_count: cfgEntry ? Math.max(0, Number(cfgEntry.draw_count || 0)) : 0
+        },
+        items
+      };
+    }
+
     function editExam(id) {
       const ex = currentExams.find(x => x.id === id);
       if (!ex) return;
+      const parsed = parseExamBank(ex.questions);
       document.getElementById("exEditId").value = ex.id;
       document.getElementById("exTitle").value = ex.title || "";
       document.getElementById("exDuration").value = ex.duration_minutes || 30;
       document.getElementById("exMarks").value = ex.total_marks || 100;
       document.getElementById("exDue").value = toLocalDatetimeValue(ex.due_date);
+      if (document.getElementById("exShuffleQ")) document.getElementById("exShuffleQ").checked = parsed.cfg.shuffle_questions;
+      if (document.getElementById("exShuffleOpts")) document.getElementById("exShuffleOpts").checked = parsed.cfg.shuffle_options;
+      if (document.getElementById("exDrawCount")) document.getElementById("exDrawCount").value = parsed.cfg.draw_count || 0;
       document.getElementById("examQuestionsBuilder").innerHTML = "";
-      const qs = Array.isArray(ex.questions) ? ex.questions : [];
-      if (qs.length) qs.forEach(q => addQuestionBlock(q));
+      if (parsed.items.length) parsed.items.forEach(q => addQuestionBlock(q));
       else addQuestionBlock();
       document.getElementById("exFormHeading").textContent = "تعديل الاختبار: " + (ex.title || "");
       document.getElementById("saveExamBtn").textContent = "💾 حفظ تعديل الاختبار";
@@ -742,6 +794,9 @@
     function cancelExamEdit() {
       document.getElementById("addExamForm").reset();
       document.getElementById("exEditId").value = "";
+      if (document.getElementById("exShuffleQ")) document.getElementById("exShuffleQ").checked = true;
+      if (document.getElementById("exShuffleOpts")) document.getElementById("exShuffleOpts").checked = true;
+      if (document.getElementById("exDrawCount")) document.getElementById("exDrawCount").value = 0;
       document.getElementById("examQuestionsBuilder").innerHTML = "";
       addQuestionBlock();
       document.getElementById("exFormHeading").textContent = "إنشاء اختبار جديد";
@@ -754,12 +809,21 @@
       if (!selectedCourseId) return BRISK.toast("اختر دورة أولاً", "error");
       const blocks = [...document.querySelectorAll(".q-block")];
       if (!blocks.length) return BRISK.toast("أضف سؤالاً واحداً على الأقل.", "error");
-      const questions = blocks.map(b => ({
-        question: b.querySelector(".q-text").value.trim(),
-        options: [0,1,2,3].map(i => b.querySelector(`.q-opt${i}`).value.trim()),
-        correct: Number(b.querySelector(".q-correct").value),
-        points: Number(b.querySelector(".q-pts").value || 10)
-      }));
+      const bankConfig = {
+        __bank_config: true,
+        shuffle_questions: document.getElementById("exShuffleQ")?.checked !== false,
+        shuffle_options: document.getElementById("exShuffleOpts")?.checked !== false,
+        draw_count: Math.max(0, Number(document.getElementById("exDrawCount")?.value || 0))
+      };
+      const questions = [
+        bankConfig,
+        ...blocks.map(b => ({
+          question: b.querySelector(".q-text").value.trim(),
+          options: [0,1,2,3].map(i => b.querySelector(`.q-opt${i}`).value.trim()),
+          correct: Number(b.querySelector(".q-correct").value),
+          points: Number(b.querySelector(".q-pts").value || 10)
+        }))
+      ];
       const editId = document.getElementById("exEditId").value;
       const payload = {
         title: document.getElementById("exTitle").value.trim(),

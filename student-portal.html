@@ -166,7 +166,7 @@
         <h3 id="examModalTitle">الاختبار</h3>
         <span id="examTimerBadge" class="badge badge-gold">00:00</span>
       </div>
-      <div class="modal-body" id="examModalBody"></div>
+      <div class="modal-body exam-no-select" id="examModalBody"></div>
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="closeExamModal()">إلغاء</button>
         <button class="btn btn-primary" id="submitExamBtn" onclick="submitActiveExam()">تسليم الاختبار</button>
@@ -282,7 +282,12 @@
     let activeCourse = null;
     let activeClassData = {};
     let activeExam = null;
+    let activeExamRenderedQs = [];
     let examTimerInterval = null;
+    let activeExamViolations = [];
+    let antiCheatActive = false;
+    let lastViolationTs = 0;
+    const MAX_CHEAT_VIOLATIONS = 3;
 
     function switchTab(tab) {
       document.querySelectorAll("#portalMainContent > .portal-tabs .portal-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
@@ -975,10 +980,50 @@
       return `brisk_exam_draft_${ctx?.user?.id || "u"}_${examId}`;
     }
 
+    function shuffleArray(list) {
+      const a = [...list];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function buildRandomizedExamQuestions(rawQuestions) {
+      const arr = Array.isArray(rawQuestions) ? rawQuestions : [];
+      const cfgEntry = arr.find(x => x && x.__bank_config === true);
+      const shuffleQ = cfgEntry ? cfgEntry.shuffle_questions !== false : true;
+      const shuffleOpts = cfgEntry ? cfgEntry.shuffle_options !== false : true;
+      const drawCount = cfgEntry ? Math.max(0, Number(cfgEntry.draw_count || 0)) : 0;
+
+      let pool = arr.filter(x => x && !x.__bank_config).map(q => ({
+        question: q.question || "",
+        options: Array.isArray(q.options) ? [...q.options] : [],
+        correct: Number(q.correct ?? 0),
+        points: Number(q.points || 10)
+      }));
+
+      if (shuffleQ) pool = shuffleArray(pool);
+      if (drawCount > 0 && drawCount < pool.length) pool = pool.slice(0, drawCount);
+
+      if (shuffleOpts) {
+        pool = pool.map(q => {
+          const indexed = q.options.map((text, origIdx) => ({ text, isCorrect: origIdx === q.correct }));
+          const shuffled = shuffleArray(indexed);
+          return {
+            ...q,
+            options: shuffled.map(x => x.text),
+            correct: Math.max(0, shuffled.findIndex(x => x.isCorrect))
+          };
+        });
+      }
+      return { questions: pool, isRandomized: shuffleQ || shuffleOpts || (drawCount > 0) };
+    }
+
     function saveExamDraft(examId, secLeftVal) {
       if (!activeExam || !examId) return;
       try {
-        const qs = Array.isArray(activeExam.questions) ? activeExam.questions : [];
+        const qs = activeExamRenderedQs.length ? activeExamRenderedQs : [];
         const savedAnswers = {};
         qs.forEach((_, idx) => {
           const chk = document.querySelector(`input[name="exam_q_${idx}"]:checked`);
@@ -986,6 +1031,8 @@
         });
         localStorage.setItem(getExamDraftKey(examId), JSON.stringify({
           answers: savedAnswers,
+          renderedQuestions: activeExamRenderedQs,
+          violations: activeExamViolations,
           secLeft: Math.max(1, Number(secLeftVal || 0)),
           updatedAt: Date.now()
         }));
@@ -996,11 +1043,79 @@
       try { localStorage.removeItem(getExamDraftKey(examId)); } catch (_) {}
     }
 
+    function recordCheatViolation(reason) {
+      if (!antiCheatActive || !activeExam) return;
+      const now = Date.now();
+      if (now - lastViolationTs < 2000) return; // debounce blur + visibilitychange
+      lastViolationTs = now;
+
+      activeExamViolations.push({
+        time: new Date().toISOString(),
+        reason: reason || "الخروج من صفحة الاختبار أو تبديل التبويب"
+      });
+      const count = activeExamViolations.length;
+      saveExamDraft(activeExam.id, window.__activeExamSecLeft);
+
+      const banner = document.getElementById("examCheatBanner");
+      const counterEl = document.getElementById("examViolationBadge");
+      if (counterEl) {
+        counterEl.textContent = `مخالفات: ${count} / ${MAX_CHEAT_VIOLATIONS}`;
+        counterEl.className = "badge badge-red";
+      }
+
+      if (count >= MAX_CHEAT_VIOLATIONS) {
+        if (banner) {
+          banner.innerHTML = `⛔ <strong>تم رصد محاولة غش (${count}/${MAX_CHEAT_VIOLATIONS}):</strong> تم إنهاء الاختبار وتسليمه تلقائياً وتسجيل المخالفات في سجل المدرب.`;
+          banner.classList.add("show");
+        }
+        BRISK.toast("⛔ تم إنهاء الاختبار وتسليمه تلقائياً بسبب تكرار الخروج من صفحة الاختبار!", "error");
+        submitActiveExam(true);
+        return;
+      }
+
+      const warnMsg = count === MAX_CHEAT_VIOLATIONS - 1
+        ? `🚨 <strong>تحذير غش أخير (${count}/${MAX_CHEAT_VIOLATIONS}):</strong> تم رصد خروجك من صفحة الاختبار! أي خروج إضافي سيؤدي لإنهاء الاختبار وتسليمه تلقائياً، وتم تسجيل المخالفة للمدرب.`
+        : `⚠️ <strong>تحذير غش (${count}/${MAX_CHEAT_VIOLATIONS}):</strong> تم رصد خروجك من صفحة الاختبار! يُمنع مغادرة الصفحة أثناء الاختبار، وستظهر هذه المخالفة في صفحة المدرب.`;
+
+      if (banner) {
+        banner.innerHTML = warnMsg;
+        banner.classList.add("show");
+      }
+      BRISK.toast(`⚠️ تحذير غش (${count}/${MAX_CHEAT_VIOLATIONS}): تم رصد خروجك من صفحة الاختبار!`, "error");
+    }
+
+    function onExamVisibilityChange() {
+      if (document.hidden) recordCheatViolation("تبديل التبويب أو تصغير المتصفح أثناء الاختبار");
+    }
+    function onExamWindowBlur() {
+      recordCheatViolation("الخروج من نافذة الاختبار إلى تطبيق أو نافذة أخرى");
+    }
+    function onExamBlockCopy(e) {
+      if (!antiCheatActive) return;
+      e.preventDefault();
+      BRISK.toast("🔒 النسخ والنقر بالزر الأيمن معطّلان أثناء الاختبار حمايةً للنزاهة.", "error");
+    }
+
+    function enableExamAntiCheat() {
+      antiCheatActive = true;
+      document.addEventListener("visibilitychange", onExamVisibilityChange);
+      window.addEventListener("blur", onExamWindowBlur);
+      document.addEventListener("copy", onExamBlockCopy);
+      document.addEventListener("contextmenu", onExamBlockCopy);
+    }
+
+    function disableExamAntiCheat() {
+      antiCheatActive = false;
+      document.removeEventListener("visibilitychange", onExamVisibilityChange);
+      window.removeEventListener("blur", onExamWindowBlur);
+      document.removeEventListener("copy", onExamBlockCopy);
+      document.removeEventListener("contextmenu", onExamBlockCopy);
+    }
+
     function startExam(examId) {
       activeExam = activeClassData.exams.find(e => e.id === examId);
       if (!activeExam) return;
       document.getElementById("examModalTitle").textContent = activeExam.title;
-      const qs = Array.isArray(activeExam.questions) ? activeExam.questions : [];
 
       let restoredDraft = null;
       try {
@@ -1013,7 +1128,24 @@
         }
       } catch (_) {}
 
+      let qs = [];
+      if (restoredDraft && Array.isArray(restoredDraft.renderedQuestions) && restoredDraft.renderedQuestions.length) {
+        qs = restoredDraft.renderedQuestions;
+      } else {
+        qs = buildRandomizedExamQuestions(activeExam.questions).questions;
+      }
+      activeExamRenderedQs = qs;
+
+      activeExamViolations = Array.isArray(restoredDraft?.violations) ? restoredDraft.violations : [];
+      const vCnt = activeExamViolations.length;
       const autoSaveHeader = `
+        <div class="anti-cheat-info-strip">
+          <span>🛡️ نظام مكافحة الغش مفعّل: يُمنع مغادرة صفحة الاختبار أو النسخ، وتُرسل أي مخالفة تلقائياً إلى المدرب (الحد الأقصى ${MAX_CHEAT_VIOLATIONS} مخالفات).</span>
+          <span id="examViolationBadge" class="badge ${vCnt > 0 ? 'badge-red' : 'badge-green'}">مخالفات: ${vCnt} / ${MAX_CHEAT_VIOLATIONS}</span>
+        </div>
+        <div id="examCheatBanner" class="anti-cheat-banner ${vCnt > 0 ? 'show' : ''}">
+          ${vCnt > 0 ? `⚠️ <strong>تنبيه غش مسجّل (${vCnt}/${MAX_CHEAT_VIOLATIONS}):</strong> تم رصد مغادرتك لصفحة الاختبار سابقاً وستظهر هذه المخالفة في سجل المدرب.` : ""}
+        </div>
         <div class="exam-autosave-bar">
           <span>💾 الحفظ التلقائي مفعّل: تُحفظ إجاباتك ووقتك تلقائياً كل ثانية تحسباً لانقطاع الإنترنت أو الكهرباء.</span>
           ${restoredDraft ? `<span class="badge badge-green">✅ تمت استعادة إجاباتك المحفوظة سابقاً!</span>` : ""}
@@ -1053,17 +1185,20 @@
       tick();
       examTimerInterval = setInterval(tick, 1000);
       BRISK.openModal("examModal");
+      enableExamAntiCheat();
     }
 
     function closeExamModal() {
+      disableExamAntiCheat();
       clearInterval(examTimerInterval);
       BRISK.closeModal("examModal");
     }
 
-    async function submitActiveExam() {
+    async function submitActiveExam(autoSubmittedForCheating = false) {
       if (!activeExam) return;
+      disableExamAntiCheat();
       clearInterval(examTimerInterval);
-      const qs = Array.isArray(activeExam.questions) ? activeExam.questions : [];
+      const qs = activeExamRenderedQs.length ? activeExamRenderedQs : buildRandomizedExamQuestions(activeExam.questions).questions;
       const answers = {};
       let score = 0;
       let maxScore = 0;
@@ -1075,6 +1210,12 @@
         answers[idx] = val;
         if (val === Number(q.correct)) score += pts;
       });
+
+      answers._anti_cheat = {
+        count: activeExamViolations.length,
+        auto_submitted: !!autoSubmittedForCheating,
+        logs: activeExamViolations
+      };
 
       const finalMax = maxScore || activeExam.total_marks || 100;
       const { data: attemptRow, error } = await window.sb.from("exam_attempts").insert({

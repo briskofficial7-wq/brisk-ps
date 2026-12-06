@@ -3748,3 +3748,49 @@ table.data-table th {
   height: 17px;
   flex-shrink: 0;
 }
+
+/* === BRISK V14: EXAM ANTI-CHEATING SHIELD === */
+.exam-no-select {
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+}
+.anti-cheat-banner {
+  display: none;
+  background: rgba(220, 38, 38, 0.12);
+  border: 1.5px solid #DC2626;
+  color: #991B1B;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 800;
+  margin-bottom: 12px;
+  line-height: 1.65;
+  animation: fadeIn 0.2s ease;
+}
+.anti-cheat-banner.show { display: block; }
+[data-theme="dark"] .anti-cheat-banner {
+  background: rgba(220, 38, 38, 0.22);
+  color: #FCA5A5;
+}
+.anti-cheat-info-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(76, 36, 129, 0.08);
+  border: 1px solid rgba(76, 36, 129, 0.25);
+  color: var(--purple);
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-size: 12.2px;
+  font-weight: 800;
+  margin-bottom: 10px;
+}
+[data-theme="dark"] .anti-cheat-info-strip {
+  background: rgba(230, 176, 54, 0.12);
+  border-color: rgba(230, 176, 54, 0.35);
+  color: #FDE6A8;
+}

@@ -1,4 +1,4 @@
-const BRISK_CACHE = "brisk-pwa-v13";
+const BRISK_CACHE = "brisk-pwa-v15";
 const CORE_ASSETS = [
   "./",
   "./index.html",
